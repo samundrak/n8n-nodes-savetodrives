@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-savetodrives",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Save files and links to Google Drive, Dropbox, Box, pCloud, S3, WebDAV, SFTP and other drives from n8n with SaveToDrives.",
   "license": "MIT",
   "homepage": "https://savetodrives.com",
