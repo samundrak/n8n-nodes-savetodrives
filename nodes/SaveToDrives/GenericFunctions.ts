@@ -10,6 +10,9 @@ import { NodeApiError, NodeOperationError, sleep } from 'n8n-workflow';
 
 type Context = IExecuteFunctions | ILoadOptionsFunctions;
 
+/** Answers where the API explains what is wrong with the request itself. */
+const REFUSALS = ['400', '403', '409', '422'];
+
 export async function apiRequest(
 	this: Context,
 	method: IHttpRequestMethods,
@@ -28,7 +31,19 @@ export async function apiRequest(
 			json: true,
 		});
 	} catch (error) {
-		throw new NodeApiError(this.getNode(), error as JsonObject);
+		// n8n's request helper has usually wrapped the failure already, and
+		// wrapping it again hands back the same error.
+		const failure =
+			error instanceof NodeApiError ? error : new NodeApiError(this.getNode(), error as JsonObject);
+		// SaveToDrives says why it refused a request. n8n's own headline for a
+		// refusal ("perhaps check your credentials?") would send people to a key
+		// that is fine, so the reason becomes the headline.
+		const reason = typeof failure.description === 'string' ? failure.description.trim() : '';
+		if (reason && REFUSALS.includes(String(failure.httpCode))) {
+			failure.message = reason;
+			failure.description = `SaveToDrives refused the request (HTTP ${failure.httpCode}).`;
+		}
+		throw failure;
 	}
 }
 
@@ -40,12 +55,29 @@ interface Connection {
 	profile?: { email?: string } | null;
 }
 
+/** What a platform takes in a post, as the API's provider list describes it. */
+export interface PublishSpec {
+	titleMax: number;
+	descriptionMax: number;
+	privacy: string[];
+	scheduling: boolean;
+	madeForKids: boolean;
+	tagsMaxChars: number;
+	categories?: Array<{ id: string; label: string }>;
+}
+
 interface Provider {
 	serviceType: string;
 	label: string;
 	capabilities: string[];
-	publish: unknown;
+	publish: PublishSpec | null;
 }
+
+/**
+ * TikTok requires each post to be confirmed by the creator on a screen it
+ * has reviewed, so SaveToDrives takes TikTok posts on its website only.
+ */
+const WEBSITE_ONLY = ['TIKTOK'];
 
 export interface Drive {
 	id: string;
@@ -54,6 +86,14 @@ export interface Drive {
 	canSave: boolean;
 	canList: boolean;
 	canCopyFrom: boolean;
+}
+
+/** A connected account a video can be posted to. */
+export interface Channel {
+	id: string;
+	name: string;
+	service: string;
+	spec: PublishSpec;
 }
 
 /** Always says which service it is: a label is often just the email address. */
@@ -91,6 +131,48 @@ export async function getDrives(this: Context): Promise<Drive[]> {
 	});
 }
 
+export async function getChannels(this: Context): Promise<Channel[]> {
+	const [connections, providers] = (await Promise.all([
+		apiRequest.call(this, 'GET', '/connections'),
+		apiRequest.call(this, 'GET', '/providers'),
+	])) as [Connection[], Provider[]];
+	const byType = new Map(providers.map((provider) => [provider.serviceType, provider]));
+
+	return connections.flatMap((connection) => {
+		const provider = byType.get(connection.service_type);
+		if (!provider?.publish || connection.isDisabled) return [];
+		if (WEBSITE_ONLY.includes(connection.service_type)) return [];
+		return [
+			{
+				id: connection.connectionId,
+				name: driveName(connection, provider.label),
+				service: provider.label,
+				spec: provider.publish,
+			},
+		];
+	});
+}
+
+export async function channelOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const channels = await getChannels.call(this);
+	return channels
+		.map((channel) => ({ name: channel.name, value: channel.id }))
+		.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A short, stable fingerprint of a request. Not for security. */
+export function fingerprint(text: string): string {
+	let a = 0x811c9dc5;
+	let b = 0x01000193;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		a = Math.imul(a ^ code, 0x01000193) >>> 0;
+		b = Math.imul(b + code, 0x85ebca6b) >>> 0;
+		b = (b ^ (b >>> 13)) >>> 0;
+	}
+	return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
 export async function driveOptions(
 	this: ILoadOptionsFunctions,
 	can: 'canSave' | 'canList' | 'canCopyFrom',
@@ -110,7 +192,11 @@ interface Transfer {
 	connectionId?: string | null;
 	bytes_used?: number;
 	progress?: number;
-	meta?: { name?: string; size?: number | null } | null;
+	meta?: {
+		name?: string;
+		size?: number | null;
+		publishResult?: { externalId?: string; externalUrl?: string } | null;
+	} | null;
 }
 
 /** A transfer as the workflow sees it. */
@@ -126,6 +212,9 @@ export function describeTransfer(transfer: Transfer): IDataObject {
 		batchId: transfer.batchId ?? undefined,
 		percent: transfer.progress,
 		message: transfer.message || undefined,
+		// Only a finished post has these.
+		postUrl: transfer.meta?.publishResult?.externalUrl || undefined,
+		postId: transfer.meta?.publishResult?.externalId || undefined,
 	};
 }
 

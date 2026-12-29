@@ -12,8 +12,11 @@ import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workf
 
 import {
 	apiRequest,
+	channelOptions,
 	describeTransfer,
 	driveOptions,
+	fingerprint,
+	getChannels,
 	getDrives,
 	waitForTransfers,
 } from './GenericFunctions';
@@ -24,6 +27,15 @@ const show = (resource: string, operation: string[]) => ({
 
 const SENDING = ['copy', 'saveFromUrl', 'upload'];
 
+/** A file in a drive is named the same way for a copy and for a post. */
+const FROM_A_DRIVE = { show: { resource: ['file', 'post'], operation: ['copy', 'publish'] } };
+
+/** Every operation that starts a transfer and can wait for it. */
+const STARTS_A_TRANSFER = {
+	resource: ['file', 'post'],
+	operation: [...SENDING, 'publish'],
+};
+
 const operations: INodeProperties[] = [
 	{
 		displayName: 'Resource',
@@ -33,6 +45,7 @@ const operations: INodeProperties[] = [
 		options: [
 			{ name: 'Drive', value: 'drive' },
 			{ name: 'File', value: 'file' },
+			{ name: 'Post', value: 'post' },
 			{ name: 'Transfer', value: 'transfer' },
 		],
 		default: 'file',
@@ -80,6 +93,22 @@ const operations: INodeProperties[] = [
 		name: 'operation',
 		type: 'options',
 		noDataExpression: true,
+		displayOptions: { show: { resource: ['post'] } },
+		options: [
+			{
+				name: 'Publish',
+				value: 'publish',
+				description: 'Post a video from one of your drives to your video and social channels',
+				action: 'Publish a video',
+			},
+		],
+		default: 'publish',
+	},
+	{
+		displayName: 'Operation',
+		name: 'operation',
+		type: 'options',
+		noDataExpression: true,
 		displayOptions: { show: { resource: ['transfer'] } },
 		options: [{ name: 'Get', value: 'get', action: 'Get a transfer' }],
 		default: 'get',
@@ -115,7 +144,7 @@ const fields: INodeProperties[] = [
 		default: '',
 		description:
 			'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
-		displayOptions: show('file', ['copy']),
+		displayOptions: FROM_A_DRIVE,
 	},
 	{
 		displayName: 'File ID',
@@ -124,7 +153,7 @@ const fields: INodeProperties[] = [
 		required: true,
 		default: '',
 		description: 'As returned by File: Get Many',
-		displayOptions: show('file', ['copy']),
+		displayOptions: FROM_A_DRIVE,
 	},
 	{
 		displayName: 'File Name',
@@ -133,7 +162,7 @@ const fields: INodeProperties[] = [
 		required: true,
 		default: '',
 		placeholder: 'video.mp4',
-		displayOptions: show('file', ['copy']),
+		displayOptions: FROM_A_DRIVE,
 	},
 	{
 		displayName: 'To Drive Names or IDs',
@@ -147,13 +176,107 @@ const fields: INodeProperties[] = [
 		displayOptions: show('file', SENDING),
 	},
 	{
+		displayName: 'Channel Names or IDs',
+		name: 'channelIds',
+		type: 'multiOptions',
+		typeOptions: { loadOptionsMethod: 'getChannels' },
+		required: true,
+		default: [],
+		description:
+			'Up to five channels you connected to SaveToDrives. TikTok is not listed: its posts are made on the SaveToDrives website. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+		displayOptions: show('post', ['publish']),
+	},
+	{
+		displayName: 'Title',
+		name: 'title',
+		type: 'string',
+		default: '',
+		description:
+			'Used where the platform has a title (YouTube, Facebook Pages, video hosts). Left out for Instagram and LinkedIn.',
+		displayOptions: show('post', ['publish']),
+	},
+	{
+		displayName: 'Text',
+		name: 'text',
+		type: 'string',
+		typeOptions: { rows: 4 },
+		default: '',
+		description:
+			'The description under a title, or the caption on a platform without one. Put hashtags here for Instagram and LinkedIn.',
+		displayOptions: show('post', ['publish']),
+	},
+	{
+		displayName: 'Audience',
+		name: 'audience',
+		type: 'options',
+		// Private first and by default, so a test run is not a public post.
+		options: [
+			{ name: 'Connections Only (LinkedIn)', value: 'connections' },
+			{ name: 'Private', value: 'private' },
+			{ name: 'Public', value: 'public' },
+			{ name: 'Unlisted (YouTube)', value: 'unlisted' },
+		],
+		default: 'private',
+		description:
+			'Who can see the post, on platforms that let you choose. Instagram and Facebook Pages have no such setting: a post there is always public.',
+		displayOptions: show('post', ['publish']),
+	},
+	{
+		displayName: 'Post Options',
+		name: 'postOptions',
+		type: 'collection',
+		placeholder: 'Add option',
+		default: {},
+		displayOptions: show('post', ['publish']),
+		options: [
+			{
+				displayName: 'Category',
+				name: 'category',
+				type: 'string',
+				default: '',
+				description: 'For a platform that files videos under a topic, the topic ID it expects',
+			},
+			{
+				displayName: 'File Size (Bytes)',
+				name: 'sizeBytes',
+				type: 'number',
+				default: 0,
+				description:
+					'The sizeBytes value from File: Get Many. With it, a video too large for a platform is refused before anything is sent.',
+			},
+			{
+				displayName: 'Made for Kids',
+				name: 'madeForKids',
+				type: 'boolean',
+				default: false,
+				description: 'Whether the video is made for children, where the platform asks (YouTube)',
+			},
+			{
+				displayName: 'Publish At',
+				name: 'publishAt',
+				type: 'dateTime',
+				default: '',
+				description:
+					'YouTube only: hold the video private and release it at this time, at least 10 minutes from now',
+			},
+			{
+				displayName: 'Tags',
+				name: 'tags',
+				type: 'string',
+				default: '',
+				placeholder: 'travel, drone, 4k',
+				description: 'Comma-separated. Used where the platform has a tags field (YouTube).',
+			},
+		],
+	},
+	{
 		displayName: 'Wait for Completion',
 		name: 'wait',
 		type: 'boolean',
 		default: true,
 		description:
-			'Whether to wait until the file has arrived. A failed transfer then stops the workflow.',
-		displayOptions: show('file', SENDING),
+			'Whether to wait until the file has arrived or the post is up. A failed transfer then stops the workflow.',
+		displayOptions: { show: STARTS_A_TRANSFER },
 	},
 	{
 		displayName: 'Wait Up To (Seconds)',
@@ -162,7 +285,7 @@ const fields: INodeProperties[] = [
 		typeOptions: { minValue: 10, maxValue: 3600 },
 		default: 300,
 		description: 'A transfer still running after this carries on and is returned as running',
-		displayOptions: { show: { resource: ['file'], operation: SENDING, wait: [true] } },
+		displayOptions: { show: { ...STARTS_A_TRANSFER, wait: [true] } },
 	},
 	{
 		displayName: 'Options',
@@ -295,6 +418,104 @@ async function send(this: IExecuteFunctions, operation: string, i: number) {
 	return data;
 }
 
+const AUDIENCE_NAMES: Record<string, string> = {
+	connections: 'Connections Only',
+	private: 'Private',
+	public: 'Public',
+	unlisted: 'Unlisted',
+};
+
+/** Queues one item's video for its channels and returns one record per channel. */
+async function publish(this: IExecuteFunctions, i: number) {
+	const chosen = this.getNodeParameter('channelIds', i) as string[];
+	if (!chosen.length) {
+		throw new NodeOperationError(this.getNode(), 'Choose at least one channel to post to', {
+			itemIndex: i,
+		});
+	}
+	if (chosen.length > 5) {
+		throw new NodeOperationError(this.getNode(), 'A video can go to five channels at once', {
+			itemIndex: i,
+		});
+	}
+	const channels = await getChannels.call(this);
+	const title = (this.getNodeParameter('title', i) as string).trim();
+	const text = (this.getNodeParameter('text', i) as string).trim();
+	const audience = this.getNodeParameter('audience', i) as string;
+	const extra = this.getNodeParameter('postOptions', i, {}) as {
+		category?: string;
+		sizeBytes?: number;
+		madeForKids?: boolean;
+		publishAt?: string;
+		tags?: string;
+	};
+	const tags = (extra.tags ?? '')
+		.split(',')
+		.map((tag) => tag.trim())
+		.filter(Boolean);
+
+	const targets = chosen.map((connectionId) => {
+		const channel = channels.find((entry) => entry.id === connectionId);
+		if (!channel) {
+			throw new NodeOperationError(
+				this.getNode(),
+				'One of the channels is not connected to SaveToDrives, or can only be posted to on its website',
+				{ itemIndex: i, description: `Channel ID: ${connectionId}` },
+			);
+		}
+		const { spec } = channel;
+		// Said here, by name, so a post is never made to a wider audience than
+		// the one chosen.
+		if (spec.privacy.length && !spec.privacy.includes(audience)) {
+			const allowed = spec.privacy.map((value) => AUDIENCE_NAMES[value] ?? value).join(', ');
+			throw new NodeOperationError(
+				this.getNode(),
+				`${channel.service} can't post as ${AUDIENCE_NAMES[audience] ?? audience}`,
+				{ itemIndex: i, description: `Choose one of: ${allowed}.` },
+			);
+		}
+		if (extra.publishAt && !spec.scheduling) {
+			throw new NodeOperationError(
+				this.getNode(),
+				`${channel.service} can't hold a post until a set time`,
+				{ itemIndex: i, description: 'Leave Publish At empty, or post to that channel in a separate step.' },
+			);
+		}
+		return {
+			connectionId,
+			...(spec.titleMax ? { title } : {}),
+			...(spec.descriptionMax && text ? { description: text } : {}),
+			...(spec.privacy.length ? { privacy: audience } : {}),
+			...(spec.tagsMaxChars && tags.length ? { tags } : {}),
+			...(spec.madeForKids ? { madeForKids: extra.madeForKids === true } : {}),
+			...(spec.categories?.length && extra.category ? { category: extra.category } : {}),
+			...(extra.publishAt ? { publishAt: new Date(extra.publishAt).toISOString() } : {}),
+		};
+	});
+
+	const body: IDataObject = {
+		source: {
+			connectionId: this.getNodeParameter('fromDriveId', i) as string,
+			fileId: this.getNodeParameter('fileId', i) as string,
+			name: this.getNodeParameter('name', i) as string,
+			...(extra.sizeBytes ? { size: extra.sizeBytes } : {}),
+		},
+		targets,
+	};
+	// If n8n sends this again in the same run (Retry On Fail, or an answer
+	// that was lost), SaveToDrives returns the posts it already queued. The
+	// request's own content is part of the ID, so a loop that posts different
+	// videos in one run still posts each of them.
+	const executionId = this.getExecutionId();
+	if (executionId) {
+		body.requestId = `n8n:${executionId}:${fingerprint(JSON.stringify(body))}`
+			.replace(/[^\w.:-]/g, '_')
+			.slice(0, 120);
+	}
+	const { data } = await apiRequest.call(this, 'POST', '/cloud-service/publish', body);
+	return data;
+}
+
 async function run(this: IExecuteFunctions, i: number): Promise<IDataObject[]> {
 	const resource = this.getNodeParameter('resource', i) as string;
 	const operation = this.getNodeParameter('operation', i) as string;
@@ -340,7 +561,8 @@ async function run(this: IExecuteFunctions, i: number): Promise<IDataObject[]> {
 		);
 	}
 
-	let transfers = await send.call(this, operation, i);
+	let transfers =
+		resource === 'post' ? await publish.call(this, i) : await send.call(this, operation, i);
 	if (this.getNodeParameter('wait', i) as boolean) {
 		const timeout = this.getNodeParameter('timeout', i) as number;
 		transfers = await waitForTransfers.call(this, transfers, timeout, i);
@@ -356,7 +578,8 @@ export class SaveToDrives implements INodeType {
 		group: ['output'],
 		version: [1],
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Save and copy files to Google Drive, Dropbox, Box, pCloud, S3, WebDAV and SFTP',
+		description:
+			'Save and copy files to Google Drive, Dropbox, Box, pCloud, S3, WebDAV and SFTP, and post videos to your channels',
 		defaults: {
 			name: 'SaveToDrives',
 		},
@@ -377,6 +600,9 @@ export class SaveToDrives implements INodeType {
 			},
 			async getCopySources(this: ILoadOptionsFunctions) {
 				return await driveOptions.call(this, 'canCopyFrom');
+			},
+			async getChannels(this: ILoadOptionsFunctions) {
+				return await channelOptions.call(this);
 			},
 		},
 	};
