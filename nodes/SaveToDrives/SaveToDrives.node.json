@@ -1,0 +1,31 @@
+{
+	"node": "n8n-nodes-savetodrives.saveToDrives",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Data & Storage"],
+	"alias": [
+		"Google Drive",
+		"Dropbox",
+		"Box",
+		"pCloud",
+		"S3",
+		"WebDAV",
+		"SFTP",
+		"cloud storage",
+		"upload",
+		"backup",
+		"transfer"
+	],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/samundrak/n8n-nodes-savetodrives#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/samundrak/n8n-nodes-savetodrives#readme"
+			}
+		]
+	}
+}

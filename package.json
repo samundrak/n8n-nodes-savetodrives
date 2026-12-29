@@ -1,0 +1,55 @@
+{
+  "name": "n8n-nodes-savetodrives",
+  "version": "0.1.0",
+  "description": "Save files and links to Google Drive, Dropbox, Box, pCloud, S3, WebDAV, SFTP and other drives from n8n with SaveToDrives.",
+  "license": "MIT",
+  "homepage": "https://savetodrives.com",
+  "keywords": [
+    "n8n-community-node-package",
+    "savetodrives",
+    "google drive",
+    "dropbox",
+    "cloud storage",
+    "file transfer"
+  ],
+  "author": {
+    "name": "SaveToDrives",
+    "email": "support@savetodrives.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/samundrak/n8n-nodes-savetodrives.git"
+  },
+  "scripts": {
+    "build": "n8n-node build",
+    "build:watch": "tsc --watch",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "lint:fix": "n8n-node lint --fix",
+    "release": "n8n-node release",
+    "prepublishOnly": "n8n-node prerelease"
+  },
+  "files": [
+    "dist"
+  ],
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/SaveToDrivesApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/SaveToDrives/SaveToDrives.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^1.7.4",
+    "eslint": "9.32.0",
+    "prettier": "3.6.2",
+    "release-it": "^21.1.0",
+    "typescript": "5.9.2"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}
